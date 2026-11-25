@@ -108,17 +108,25 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   B = 0.0;
 
   // Initialize structures for storing and reducing the results of error estimation.
+  // Without AMR (Model.Refinement.MaxIts = 0) the estimate is skipped. It
+  // only drives refinement and touches neither E nor S (2-18 scanned m0p e45, 2026-11-04:
+  // 15-22 min and ~4.5 GiB per 18 GHz / 45 deg solve).
+  const bool skip_estimate = (iodata.model.refinement.max_it <= 0);
+  if (skip_estimate)
+  {
+    Mpi::Print("\nError estimate skipped: no AMR (Model.Refinement.MaxIts = 0)\n");
+  }
   const bool is_2d = (space_op.GetNDSpace().Dimension() < 3);
   std::unique_ptr<TimeDependentFluxErrorEstimator<ComplexVector>> estimator_3d;
   std::unique_ptr<BoundaryModeFluxErrorEstimator<ComplexVector>> estimator_2d;
-  if (is_2d)
+  if (!skip_estimate && is_2d)
   {
     estimator_2d = std::make_unique<BoundaryModeFluxErrorEstimator<ComplexVector>>(
         space_op.GetMaterialOp(), space_op.GetNDSpaces(), space_op.GetRTSpaces(),
         space_op.GetCurlSpace(), space_op.GetH1Spaces(), iodata.solver.linear.estimator_tol,
         iodata.solver.linear.estimator_max_it, 0, iodata.solver.linear.estimator_mg);
   }
-  else
+  else if (!skip_estimate)
   {
     estimator_3d = std::make_unique<TimeDependentFluxErrorEstimator<ComplexVector>>(
         space_op.GetMaterialOp(), space_op.GetNDSpaces(), space_op.GetRTSpaces(),
@@ -128,6 +136,8 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   auto AddEstimate =
       [&](const ComplexVector &E, const ComplexVector &B, double Et, ErrorIndicator &ind)
   {
+    if (skip_estimate)
+      return;
     if (is_2d)
       estimator_2d->AddErrorIndicator(E, B, Et, ind);
     else
@@ -223,8 +233,11 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
           post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
 
       // Calculate and record the error indicators.
-      Mpi::Print(" Updating solution error estimates\n");
-      AddEstimate(E, B, total_domain_energy, indicator);
+      if (!skip_estimate)
+      {
+        Mpi::Print(" Updating solution error estimates\n");
+        AddEstimate(E, B, total_domain_energy, indicator);
+      }
     }
 
     // Final postprocessing & printing.
@@ -265,17 +278,25 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   B = 0.0;
 
   // Initialize structures for storing and reducing the results of error estimation.
+  // Without AMR (Model.Refinement.MaxIts = 0) the estimate is skipped. It
+  // only drives refinement and touches neither E nor S (2-18 scanned m0p e45, 2026-11-04:
+  // 15-22 min and ~4.5 GiB per 18 GHz / 45 deg solve).
+  const bool skip_estimate = (iodata.model.refinement.max_it <= 0);
+  if (skip_estimate)
+  {
+    Mpi::Print("\nError estimate skipped: no AMR (Model.Refinement.MaxIts = 0)\n");
+  }
   const bool is_2d = (space_op.GetNDSpace().Dimension() < 3);
   std::unique_ptr<TimeDependentFluxErrorEstimator<ComplexVector>> estimator_3d;
   std::unique_ptr<BoundaryModeFluxErrorEstimator<ComplexVector>> estimator_2d;
-  if (is_2d)
+  if (!skip_estimate && is_2d)
   {
     estimator_2d = std::make_unique<BoundaryModeFluxErrorEstimator<ComplexVector>>(
         space_op.GetMaterialOp(), space_op.GetNDSpaces(), space_op.GetRTSpaces(),
         space_op.GetCurlSpace(), space_op.GetH1Spaces(), iodata.solver.linear.estimator_tol,
         iodata.solver.linear.estimator_max_it, 0, iodata.solver.linear.estimator_mg);
   }
-  else
+  else if (!skip_estimate)
   {
     estimator_3d = std::make_unique<TimeDependentFluxErrorEstimator<ComplexVector>>(
         space_op.GetMaterialOp(), space_op.GetNDSpaces(), space_op.GetRTSpaces(),
@@ -285,6 +306,8 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   auto AddEstimate =
       [&](const ComplexVector &E, const ComplexVector &B, double Et, ErrorIndicator &ind)
   {
+    if (skip_estimate)
+      return;
     if (is_2d)
       estimator_2d->AddErrorIndicator(E, B, Et, ind);
     else
@@ -403,8 +426,11 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
 
     // Measure domain energies for the error indicator only. Don't exchange face_nbr_data,
     // unless printing paraview fields.
-    auto total_domain_energy = post_op.MeasureDomainFieldEnergyOnly(E, B);
-    AddEstimate(E, B, total_domain_energy, indicator);
+    if (!skip_estimate)
+    {
+      auto total_domain_energy = post_op.MeasureDomainFieldEnergyOnly(E, B);
+      AddEstimate(E, B, total_domain_energy, indicator);
+    }
   };
 
   // Loop excitations to add to PROM.
