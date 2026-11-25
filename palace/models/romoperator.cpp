@@ -1177,8 +1177,13 @@ void RomOperator::SolvePROM(int excitation_idx, double omega, ComplexVector &u)
     {
       if (Mp_r.rows() == static_cast<long>(V.size()))
       {
-        const double gamma0 = space_op.GetFloquetPortOp().GetPort(port_idx).GetGamma0();
-        Ar += std::complex<double>(gamma0, 0.0) * Mp_r;
+        const auto &fport = space_op.GetFloquetPortOp().GetPort(port_idx);
+        const double gamma0 = fport.GetGamma0();
+        // Evanescent (0,0): |γ₀|·M = -i |γ₀|·(i M).
+        const double gamma0_ev = fport.GetGamma0Evanescent();
+        Ar += ((gamma0_ev > 0.0) ? std::complex<double>(0.0, -gamma0_ev)
+                                 : std::complex<double>(gamma0, 0.0)) *
+              Mp_r;
       }
     }
   };

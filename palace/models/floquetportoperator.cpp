@@ -645,6 +645,7 @@ void FloquetPortData::Initialize(double omega)
   // (No runtime BZ check needed.)
 
   gamma0 = 0.0;
+  gamma0_ev = 0.0;
   for (auto &order : orders)
   {
     // gamma_mn^2 = omega^2 * mu_r * eps_r - |B_mn + k_F(ω)|^2
@@ -682,6 +683,7 @@ void FloquetPortData::Initialize(double omega)
     if (order.m == 0 && order.n == 0)
     {
       gamma0 = std::sqrt(std::max(order.gamma_sq, 0.0));
+      gamma0_ev = std::sqrt(std::max(-order.gamma_sq, 0.0));
     }
   }
 }
@@ -704,7 +706,11 @@ std::complex<double> FloquetPortData::ComputeDtNCorrectionCoeff(const FloquetOrd
 {
   // Compute g_correction = g_full - g_uniform for a single mode.
   // g_uniform uses the TE (0,0) propagation constant as the Robin reference.
-  std::complex<double> g_uniform = 1i * gamma0 / (mu_r_port * port_area);
+  // With an evanescent (0,0) order the reference is its TE DtN
+  // coefficient |gamma|/mu (real), the continuation of i gamma/mu through cutoff.
+  std::complex<double> g_uniform =
+      (gamma0_ev > 0.0) ? std::complex<double>(gamma0_ev / (mu_r_port * port_area), 0.0)
+                        : 1i * gamma0 / (mu_r_port * port_area);
   std::complex<double> g_full = ComputeDtNFullCoeff(order, is_te);
   if (g_full == 0.0)
   {
@@ -800,7 +806,20 @@ FloquetPortData::GetAllSParameters(const GridFunction &E, bool subtract_incident
   // For the incident (0,0) mode: γ_inc = γ_00 = ω √(μ_r ε_r), so √(γ/γ_inc) = 1.
   // For the driving port: S = √(γ/γ_inc) × c - δ_{incident mode} (subtract 1).
 
-  auto norm = ComputeIncidentNormalization(omega0);
+  // An undriven port (no incident subtraction) needs no propagating (0,0)
+  // order. Its S = sqrt(lambda_mn / lambda_eff) c / (c_inc |Gamma|) does not depend on
+  // lambda_eff (c_inc = 1 / sqrt(lambda_eff |Gamma| / (2 omega mu))), so lambda_eff = 1 is used
+  // when the (0,0) order is evanescent. Driving ports keep the check.
+  IncidentNormalization norm{};
+  if (subtract_incident || gamma0 > 0.0)
+  {
+    norm = ComputeIncidentNormalization(omega0);
+  }
+  else
+  {
+    norm.lambda_eff = 1.0;
+    norm.c_inc = 1.0 / std::sqrt(port_area / (2.0 * omega0 * mu_r_port));
+  }
   double lambda_te_00 = norm.lambda_te_00;
   double lambda_tm_00 = norm.lambda_tm_00;
   double lambda_eff = norm.lambda_eff;
@@ -990,8 +1009,18 @@ void FloquetPortOperator::AddExtraSystemBdrCoefficients(double omega,
     MaterialPropertyCoefficient muinv_func(mat_op.GetBdrAttributeToMaterial(),
                                            mat_op.GetInvPermeability());
     muinv_func.RestrictCoefficient(mat_op.GetCeedBdrAttributes(port.GetAttrList()));
-    fbi.AddCoefficient(muinv_func.GetAttributeToMaterial(),
-                       muinv_func.GetMaterialProperties(), gamma0);
+    // An evanescent (0,0) order gives the real Robin term |γ₀|/µ.
+    const double gamma0_ev = port.GetGamma0Evanescent();
+    if (gamma0_ev > 0.0)
+    {
+      fbr.AddCoefficient(muinv_func.GetAttributeToMaterial(),
+                         muinv_func.GetMaterialProperties(), gamma0_ev);
+    }
+    else
+    {
+      fbi.AddCoefficient(muinv_func.GetAttributeToMaterial(),
+                         muinv_func.GetMaterialProperties(), gamma0);
+    }
   }
 }
 

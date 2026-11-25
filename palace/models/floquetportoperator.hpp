@@ -108,6 +108,8 @@ public:
   // Access the enumerated orders (for CSV column setup).
   const auto &GetOrders() const { return orders; }
   double GetGamma0() const { return gamma0; }
+  // |gamma| of an evanescent (0,0) order (0 while it propagates).
+  double GetGamma0Evanescent() const { return gamma0_ev; }
 
   // Check if mode (m, n, is_te) is part of the incident excitation at this port.
   // For linear polarization (TE/TM), only one matches. For circular (RHC/LHC), both do.
@@ -198,6 +200,7 @@ private:
   // Frequency cache.
   double omega0 = 0.0;
   double gamma0 = 0.0;
+  double gamma0_ev = 0.0;
 
   // BZ wrapping offset: when MaterialOperator wraps k_F by subtracting G = bz_m*b1+bz_n*b2,
   // the Fourier projection kernel must be shifted accordingly. Mode labels remain physical.
