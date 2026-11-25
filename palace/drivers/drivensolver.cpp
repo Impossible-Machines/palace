@@ -327,6 +327,30 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     }
   }
 
+  // Local patch 3 (Floquet B correction by basis): C(E) = M_RT^-1 (k x E) is real, linear in E and
+  // frequency-independent. Keep C(V_j) for every basis vector: for vectors from a sample E they
+  // follow from C(E), already solved for the sample's B, through the Gram-Schmidt coefficients
+  // (no extra solve); vectors added otherwise (circuit-synthesis port modes) are solved directly.
+  std::vector<Vector> floquet_corr_basis;
+  auto FloquetCorrBySolve = [&](std::size_t n)
+  {
+    const auto &V = prom_op.GetBasis();
+    ComplexVector v, w;
+    for (std::size_t j = floquet_corr_basis.size(); j < n; j++)
+    {
+      v.SetSize(V[j].Size());
+      v.UseDevice(true);
+      v.Real() = V[j];
+      v.Imag() = 0.0;
+      w.SetSize(B.Size());
+      w.UseDevice(true);
+      w = 0.0;
+      floquet_corr->AddMult(v, w, 1.0);
+      floquet_corr_basis.emplace_back(w.Real());
+    }
+  };
+  ComplexVector corrE;
+
   // Initialize the basis with samples from the top and bottom of the frequency
   // range of interest. Each call for an HDM solution adds the frequency sample to P_S and
   // removes it from P \ P_S. Timing for the HDM construction and solve is handled inside
@@ -334,6 +358,12 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   auto UpdatePROM = [&](int excitation_idx, double omega, std::size_t sample_idx)
   {
     // Add the HDM solution to the PROM reduced basis.
+    const std::size_t n_before = prom_op.GetBasis().size();
+    if (floquet_corr)
+    {
+      BlockTimer btc(Timer::POSTPRO);
+      FloquetCorrBySolve(n_before);  // e.g. synthesis port modes added since the last sample
+    }
     prom_op.UpdatePROM(E, fmt::format("sample_e{:d}_s{:d}", excitation_idx, sample_idx));
     prom_op.UpdateMRI(excitation_idx, omega, E);
 
@@ -347,8 +377,28 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     {
       // Calculate B field correction for Floquet BCs: B += k_F(ω)/ω × E.
       // With k₀ = k_F_ref/ω_ref stored, k_F(ω)/ω = k₀, so scale = 1.
-      floquet_corr->AddMult(
-          E, B, space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
+      corrE.SetSize(B.Size());
+      corrE.UseDevice(true);
+      corrE = 0.0;
+      floquet_corr->AddMult(E, corrE, 1.0);
+      B.AXPY(space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega, corrE);
+
+      // Local patch 3: C(V_k) for the vectors this sample added, from C(E) (C is real:
+      // C(Re E) = Re C(E)): C(V_k) = (C(x_k) - sum_{i<k} R(i,k) C(V_i)) / R(k,k).
+      const auto &V = prom_op.GetBasis();
+      const auto &R = prom_op.GetOrthR();
+      const auto &labels = prom_op.GetBasisLabels();
+      for (std::size_t k = n_before; k < V.size(); k++)
+      {
+        const bool im = labels[k].size() >= 3 && labels[k].compare(labels[k].size() - 3, 3, "_im") == 0;
+        Vector ck(im ? corrE.Imag() : corrE.Real());
+        for (std::size_t i = 0; i < k; i++)
+        {
+          linalg::AXPY(-R(i, k), floquet_corr_basis[i], ck);
+        }
+        ck *= 1.0 / R(k, k);
+        floquet_corr_basis.emplace_back(std::move(ck));
+      }
     }
 
     // Measure domain energies for the error indicator only. Don't exchange face_nbr_data,
@@ -437,6 +487,21 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     prom_op.PrintPROMMatrices(iodata.units, iodata.problem.output);
   }
 
+  // Local patch: the Floquet B correction C(E) = M_RT^-1 (k x E) is linear in E and independent
+  // of the frequency (k_F scales with omega; without scaling it carries 1/omega, a scalar), and
+  // the online solution is E = sum_j y_j V_j. Apply C to the reduced basis once here, instead of
+  // one RT-mass PCG solve per frequency point and excitation (scanned Floquet sweeps spent
+  // 30-47% of their time in that solve).
+  if (floquet_corr)
+  {
+    BlockTimer bt(Timer::POSTPRO);
+    const std::size_t derived = floquet_corr_basis.size();
+    FloquetCorrBySolve(prom_op.GetBasis().size());
+    Mpi::Print("\nFloquet B correction for the {:d} reduced basis vectors ({:d} derived from "
+               "samples, {:d} solved)\n",
+               floquet_corr_basis.size(), derived, floquet_corr_basis.size() - derived);
+  }
+
   // Main fast frequency sweep loop (online phase).
   Mpi::Print("\nBeginning fast frequency sweep online phase\n");
   space_op.GetWavePortOp().SetSuppressOutput(false);  // Disable output suppression
@@ -472,11 +537,18 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       B *= -1.0 / (1i * omega);
       if (space_op.GetMaterialOp().HasWaveVector())
       {
-        // Calculate B field correction for Floquet BCs: B += k_F(ω)/ω × E.
-        // With k₀ = k_F_ref/ω_ref stored, k_F(ω)/ω = k_F_ref/ω_ref = k₀, so scale = 1.
-        floquet_corr->AddMult(
-            E, B,
-            space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
+        // Calculate B field correction for Floquet BCs: B += k_F(ω)/ω × E, from the basis
+        // corrections (local patch): B += scale sum_j y_j C(V_j).
+        const double scale =
+            space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega;
+        const auto &y = prom_op.GetLastSolutionCoefficients();
+        MFEM_VERIFY(static_cast<std::size_t>(y.size()) == floquet_corr_basis.size(),
+                    "Floquet basis correction does not match the PROM dimension!");
+        for (std::size_t j = 0; j < floquet_corr_basis.size(); j++)
+        {
+          linalg::AXPY(scale * y(j).real(), floquet_corr_basis[j], B.Real());
+          linalg::AXPY(scale * y(j).imag(), floquet_corr_basis[j], B.Imag());
+        }
       }
       if (omega_i == 0)
       {

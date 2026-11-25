@@ -487,6 +487,15 @@ public:
   // Return PROM dimension.
   auto GetReducedDimension() const { return V.size(); }
 
+  // Local patch (Floquet B correction by basis): the reduced basis V and the coefficients y of
+  // the last SolvePROM solution, u = sum_j y_j V_j.
+  const std::vector<Vector> &GetBasis() const { return V; }
+  const Eigen::VectorXcd &GetLastSolutionCoefficients() const { return RHSr; }
+  // Gram-Schmidt coefficients: raw vector x_k = sum_{i<=k} R(i, k) V_i, and the basis labels
+  // ("..._re" / "..._im": the part of the sample each vector came from).
+  const Eigen::MatrixXd &GetOrthR() const { return orth_R; }
+  const std::vector<std::string> &GetBasisLabels() const { return v_node_label; }
+
   // Return set of sampled parameter points for basis construction.
   const auto &GetSamplePoints(int excitation_idx) const
   {
