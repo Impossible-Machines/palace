@@ -969,7 +969,9 @@ void RomOperator::UpdatePROM(const ComplexVector &u, std::string_view node_label
   // matrix and first dim0 entries of each vector and the projection uses the values
   // computed for the unchanged basis vectors.
   Kr.conservativeResize(dim_V_new, dim_V_new);
-  ProjectMatInternal(comm, V, *K, Kr, r, dim_V_old, true);
+  // A fixed FloquetWaveVector (no FloquetReferenceFrequency) puts the periodic cross terms in
+  // K's imaginary part, which is antisymmetric: only a real K may be filled by symmetry.
+  ProjectMatInternal(comm, V, *K, Kr, r, dim_V_old, !K->Imag());
   if (C)
   {
     Cr.conservativeResize(dim_V_new, dim_V_new);
