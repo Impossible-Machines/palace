@@ -47,6 +47,7 @@ public:
   // Lumped port properties.
   double R, L, C;
   int excitation;
+  std::complex<double> excitation_weight;  // local patch: ExcitationWeight (default 1)
   bool active;
   bool include_in_synthesis;
 
@@ -199,6 +200,10 @@ public:
   // phase and are assembled at each frequency (AddExcitationBdrCoefficientsFloquet).
   bool HasFloquetPhase() const;
 
+  // True when lumped-port excitations go through the phased right-hand side: a Floquet
+  // wave vector is set, or an excited port has an ExcitationWeight other than 1.
+  bool UsesPhasedExcitation() const;
+
   // Returns array of lumped port attributes.
   mfem::Array<int> GetAttrList() const;
   mfem::Array<int> GetRsAttrList() const;
@@ -216,8 +221,8 @@ public:
   // the complex one).
   void AddExcitationBdrCoefficients(int excitation_idx, SumVectorCoefficient &fb);
 
-  // Same incident field times cos / sin of the Floquet phase k(omega).(x - x0): the
-  // frequency domain source is i omega (fbc + i fbs).
+  // Same incident field times Re / Im of weight * exp(i k(omega).(x - x0)) (k = 0 without
+  // a Floquet wave vector): the frequency domain source is i omega (fbc + i fbs).
   void AddExcitationBdrCoefficientsFloquet(int excitation_idx, double omega,
                                            SumVectorCoefficient &fbc,
                                            SumVectorCoefficient &fbs);

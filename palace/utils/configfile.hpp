@@ -5,6 +5,7 @@
 #define PALACE_UTILS_CONFIG_FILE_HPP
 
 #include <array>
+#include <complex>
 #include <map>
 #include <optional>
 #include <string>
@@ -449,6 +450,11 @@ public:
   // - Wave/Lumped ports with same index are excited together.
   // - 1-based index if excited; 0 if not excited.
   int excitation = 0;
+
+  // Complex weight on this port's excitation (local patch, ExcitationWeight): the port
+  // is driven with weight times the unit incident wave of its excitation index. Driven
+  // solver only.
+  std::complex<double> excitation_weight = 1.0;
 
   // Flag for boundary damping term in driven and transient simulations.
   bool active = true;

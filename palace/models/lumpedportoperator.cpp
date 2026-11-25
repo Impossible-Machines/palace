@@ -21,18 +21,21 @@ using namespace std::complex_literals;
 namespace
 {
 
-// A lumped-port mode coefficient times cos or sin of the Floquet phase k.(x - x0).
+// A lumped-port mode coefficient times Re (sine = false) or Im (sine = true) of
+// w exp(i k.(x - x0)); w = 1 gives cos / sin of the Floquet phase.
 class FloquetPhaseVectorCoefficient : public mfem::VectorCoefficient
 {
 private:
   std::unique_ptr<mfem::VectorCoefficient> f;
   mfem::Vector k, x0;
   bool sine;
+  std::complex<double> w;
 
 public:
   FloquetPhaseVectorCoefficient(std::unique_ptr<mfem::VectorCoefficient> &&f,
-                                const mfem::Vector &k, const mfem::Vector &x0, bool sine)
-    : mfem::VectorCoefficient(f->GetVDim()), f(std::move(f)), k(k), x0(x0), sine(sine)
+                                const mfem::Vector &k, const mfem::Vector &x0, bool sine,
+                                std::complex<double> w = 1.0)
+    : mfem::VectorCoefficient(f->GetVDim()), f(std::move(f)), k(k), x0(x0), sine(sine), w(w)
   {
   }
 
@@ -48,7 +51,8 @@ public:
     {
       phi += k(i) * (x(i) - x0(i));
     }
-    V *= sine ? std::sin(phi) : std::cos(phi);
+    const std::complex<double> z = w * std::polar(1.0, phi);
+    V *= sine ? z.imag() : z.real();
   }
 };
 
@@ -56,7 +60,8 @@ public:
 
 LumpedPortData::LumpedPortData(const config::LumpedPortData &data,
                                const MaterialOperator &mat_op, const mfem::ParMesh &mesh)
-  : mat_op(mat_op), excitation(data.excitation), active(data.active),
+  : mat_op(mat_op), excitation(data.excitation), excitation_weight(data.excitation_weight),
+    active(data.active),
     include_in_synthesis(data.include_in_synthesis)
 {
   // Check inputs. Only one of the circuit or per square properties should be specified
@@ -791,6 +796,22 @@ std::complex<double> LumpedPortData::GetVoltage(GridFunction &E, double omega) c
   return dot;
 }
 
+bool LumpedPortOperator::UsesPhasedExcitation() const
+{
+  if (HasFloquetPhase())
+  {
+    return true;
+  }
+  for (const auto &[idx, data] : ports)
+  {
+    if (data.excitation != 0 && data.excitation_weight != 1.0)
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool LumpedPortOperator::HasFloquetPhase() const
 {
   return !ports.empty() && ports.begin()->second.mat_op.HasWaveVector();
@@ -823,16 +844,18 @@ void LumpedPortOperator::AddExcitationBdrCoefficientsFloquet(int excitation_idx,
       continue;
     }
     const double R_ref = data.GetExcitationRefResistance();
-    const mfem::Vector k = data.GetFloquetWaveVector(omega);
+    const mfem::Vector k =
+        data.UsesFloquetPhase(omega) ? data.GetFloquetWaveVector(omega) : mfem::Vector();
+    const std::complex<double> w = data.excitation_weight;
     for (const auto &elem : data.elems)
     {
       const double Rs = R_ref * data.GetToSquare(*elem);
       const double Hinc = 1.0 / std::sqrt(Rs * elem->GetGeometryWidth() *
                                           elem->GetGeometryLength() * data.elems.size());
       fbc.AddCoefficient(std::make_unique<FloquetPhaseVectorCoefficient>(
-          elem->GetModeCoefficient(2.0 * Hinc), k, data.port_center, false));
+          elem->GetModeCoefficient(2.0 * Hinc), k, data.port_center, false, w));
       fbs.AddCoefficient(std::make_unique<FloquetPhaseVectorCoefficient>(
-          elem->GetModeCoefficient(2.0 * Hinc), k, data.port_center, true));
+          elem->GetModeCoefficient(2.0 * Hinc), k, data.port_center, true, w));
     }
   }
 }

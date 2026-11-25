@@ -1443,7 +1443,7 @@ bool SpaceOperator::GetExcitationVector(int excitation_idx, double omega,
   RHS.UseDevice(true);
   RHS = 0.0;
   bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS.Real(),
-                                           !lumped_port_op.HasFloquetPhase());
+                                           !lumped_port_op.UsesPhasedExcitation());
   RHS *= 1i * omega;
   bool nnz2 = AddExcitationVector2Internal(excitation_idx, omega, RHS);
   linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
@@ -1549,7 +1549,7 @@ bool SpaceOperator::GetExcitationVector1(int excitation_idx, ComplexVector &RHS1
   RHS1.UseDevice(true);
   RHS1 = 0.0;
   bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS1.Real(),
-                                           !lumped_port_op.HasFloquetPhase());
+                                           !lumped_port_op.UsesPhasedExcitation());
   linalg::SetSubVector(RHS1.Real(), nd_dbc_tdof_lists.back(), 0.0);
   return nnz1;
 }
@@ -1576,7 +1576,7 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
 
   // Boundary sources
   SumVectorCoefficient fb(GetMesh().SpaceDimension());
-  if (lumped)  // with a Floquet wave vector, lumped ports go to RHS2 (phase depends on w)
+  if (lumped)  // Floquet wave vector or ExcitationWeight: lumped ports go to RHS2
   {
     lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb);
   }
@@ -1624,8 +1624,9 @@ bool SpaceOperator::AddExcitationVector2Internal(int excitation_idx, double omeg
   // Floquet port excitation: directly adds to RHS (not via boundary linear form).
   bool nnz_floquet = floquet_port_op.AddExcitationVector(excitation_idx, omega, RHS2);
 
-  // Lumped ports under a Floquet wave vector: i w F exp(i phi) = -w F sin phi + i w F cos phi.
-  if (lumped_port_op.HasFloquetPhase())
+  // Lumped ports under a Floquet wave vector and/or with an ExcitationWeight a:
+  // i w F z = -w F Im(z) + i w F Re(z), z = a exp(i phi).
+  if (lumped_port_op.UsesPhasedExcitation())
   {
     SumVectorCoefficient fbc(GetMesh().SpaceDimension()), fbs(GetMesh().SpaceDimension());
     lumped_port_op.AddExcitationBdrCoefficientsFloquet(excitation_idx, omega, fbc, fbs);

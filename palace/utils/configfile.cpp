@@ -466,6 +466,25 @@ LumpedPortData::LumpedPortData(const json &port)
   Cs = port.value("Cs", Cs);
 
   excitation = ParsePortExcitation(port, index);
+  if (auto w = port.find("ExcitationWeight"); w != port.end())
+  {
+    MFEM_VERIFY(excitation != 0,
+                fmt::format("\"ExcitationWeight\" on lumped port index {:d} needs an "
+                            "\"Excitation\"",
+                            index));
+    if (w->is_number())
+    {
+      excitation_weight = w->get<double>();
+    }
+    else
+    {
+      MFEM_VERIFY(w->is_array() && w->size() == 2,
+                  fmt::format("\"ExcitationWeight\" on lumped port index {:d} must be a "
+                              "number or [re, im]",
+                              index));
+      excitation_weight = {(*w)[0].get<double>(), (*w)[1].get<double>()};
+    }
+  }
   active = port.value("Active", active);
   include_in_synthesis = port.value("IncludeInSynthesis", include_in_synthesis);
   MFEM_VERIFY(!(excitation != 0 && !include_in_synthesis),
