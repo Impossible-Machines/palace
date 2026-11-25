@@ -155,6 +155,13 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   }
 
   // Main excitation and frequency loop.
+  // The system matrix does not depend
+  // on the excitation, so when consecutive solves share a frequency (a single-frequency run
+  // with several excitations) the operators, the preconditioner set-up and any direct
+  // factorization are kept from the previous solve instead of rebuilt from the same matrices.
+  // The solve order and initial guesses are upstream's. Without such repeats nothing changes.
+  std::unique_ptr<ComplexOperator> A2, A, P;
+  double omega_set = 0.0;
   auto t0 = Timer::Now();
   std::size_t excitation_counter = 0;
   const std::size_t excitation_restart_counter =
@@ -180,13 +187,27 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
     {
       auto omega = omega_sample[omega_i];
       // Assemble frequency dependent matrices and initialize operators in linear
-      // solver.
-      auto A2 = space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
-      auto A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i,
-                                        K.get(), C.get(), M.get(), A2.get());
-      auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
-          1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, omega);
-      ksp.SetOperators(*A, *P);
+      // solver (once per frequency, reused across excitations).
+      if (A && omega == omega_set)
+      {
+        Mpi::Print("\nReusing operators and preconditioner of the previous excitation at this "
+                   "frequency\n");
+      }
+      else
+      {
+        // Release the previous frequency's operators first, as upstream did at the end of
+        // each step, so the assembly peak is unchanged.
+        P.reset();
+        A.reset();
+        A2.reset();
+        A2 = space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
+        A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, K.get(),
+                                     C.get(), M.get(), A2.get());
+        P = space_op.GetPreconditionerMatrix<ComplexOperator>(1.0 + 0.0i, 1i * omega,
+                                                               -omega * omega + 0.0i, omega);
+        ksp.SetOperators(*A, *P);
+        omega_set = omega;
+      }
 
       Mpi::Print(
           "\nIt {:d}/{:d}: ω/2π = {:.3e} GHz (total elapsed time = {:.2e} s{})\n",
