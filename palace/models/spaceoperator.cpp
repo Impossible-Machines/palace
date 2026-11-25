@@ -1442,7 +1442,8 @@ bool SpaceOperator::GetExcitationVector(int excitation_idx, double omega,
   RHS.SetSize(GetNDSpace().GetTrueVSize());
   RHS.UseDevice(true);
   RHS = 0.0;
-  bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS.Real());
+  bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS.Real(),
+                                           !lumped_port_op.HasFloquetPhase());
   RHS *= 1i * omega;
   bool nnz2 = AddExcitationVector2Internal(excitation_idx, omega, RHS);
   linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
@@ -1547,7 +1548,8 @@ bool SpaceOperator::GetExcitationVector1(int excitation_idx, ComplexVector &RHS1
   RHS1.SetSize(GetNDSpace().GetTrueVSize());
   RHS1.UseDevice(true);
   RHS1 = 0.0;
-  bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS1.Real());
+  bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS1.Real(),
+                                           !lumped_port_op.HasFloquetPhase());
   linalg::SetSubVector(RHS1.Real(), nd_dbc_tdof_lists.back(), 0.0);
   return nnz1;
 }
@@ -1563,7 +1565,8 @@ bool SpaceOperator::GetExcitationVector2(int excitation_idx, double omega,
   return nnz2;
 }
 
-bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS1)
+bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS1,
+                                                 bool lumped)
 {
   // Assemble the time domain excitation -g'(t) J or frequency domain excitation -iω J.
   // The g'(t) or iω factors are not accounted for here, they are accounted for in the time
@@ -1573,7 +1576,10 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
 
   // Boundary sources
   SumVectorCoefficient fb(GetMesh().SpaceDimension());
-  lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb);
+  if (lumped)  // with a Floquet wave vector, lumped ports go to RHS2 (phase depends on w)
+  {
+    lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb);
+  }
   surf_j_op.AddExcitationBdrCoefficients(fb);  // No excitation_idx — currently in all
 
   // Domain sources (current dipoles) - use integrator-based approach
@@ -1617,6 +1623,30 @@ bool SpaceOperator::AddExcitationVector2Internal(int excitation_idx, double omeg
               "Invalid T-vector size for AddExcitationVector2Internal!");
   // Floquet port excitation: directly adds to RHS (not via boundary linear form).
   bool nnz_floquet = floquet_port_op.AddExcitationVector(excitation_idx, omega, RHS2);
+
+  // Lumped ports under a Floquet wave vector: i w F exp(i phi) = -w F sin phi + i w F cos phi.
+  if (lumped_port_op.HasFloquetPhase())
+  {
+    SumVectorCoefficient fbc(GetMesh().SpaceDimension()), fbs(GetMesh().SpaceDimension());
+    lumped_port_op.AddExcitationBdrCoefficientsFloquet(excitation_idx, omega, fbc, fbs);
+    int empty_l = (fbc.empty() && fbs.empty());
+    Mpi::GlobalMin(1, &empty_l, GetComm());
+    if (!empty_l)
+    {
+      for (auto [c, tv, a] : {std::tuple{&fbs, &RHS2.Real(), -omega},
+                              std::tuple{&fbc, &RHS2.Imag(), omega}})
+      {
+        mfem::LinearForm lf(&GetNDSpace().Get());
+        lf.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(*c));
+        lf.UseFastAssembly(false);
+        lf.UseDevice(false);
+        lf.Assemble();
+        lf.UseDevice(true);
+        GetNDSpace().GetProlongationMatrix()->AddMultTranspose(lf, *tv, a);
+      }
+      nnz_floquet = true;
+    }
+  }
 
   SumVectorCoefficient fbr(GetMesh().SpaceDimension()), fbi(GetMesh().SpaceDimension());
   wave_port_op.AddExcitationBdrCoefficients(excitation_idx, omega, fbr, fbi);

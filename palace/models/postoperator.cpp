@@ -1612,7 +1612,8 @@ void PostOperator<solver_t>::MeasureLumpedPorts() const
                 solver_t == ProblemType::TRANSIENT)
   {
     const auto port_powers = fem_op->GetLumpedPortOp().GetPowers(*E, *B);
-    const auto port_voltages = fem_op->GetLumpedPortOp().GetVoltages(*E);
+    const auto port_voltages =
+        fem_op->GetLumpedPortOp().GetVoltages(*E, measurement_cache.freq.real());
     for (const auto &[idx, data] : fem_op->GetLumpedPortOp())
     {
       auto &vi = measurement_cache.lumped_port_vi[idx];

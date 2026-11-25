@@ -59,6 +59,14 @@ protected:
   mutable std::unique_ptr<SurfaceFunctional> power_func, v_func;
 
   void InitializeLinearForms(mfem::ParFiniteElementSpace &nd_fespace) const;
+
+  // Floquet wave vector (FloquetWaveVector != 0): Palace solves for the periodic part
+  // E_p = E exp(+i k.x), so a port mode m(x) is excited as m exp(+i k.(x - x0)) and the
+  // voltage is extracted with m exp(-i k.(x - x0)), x0 the port centre. Phase-weighted
+  // voltage forms (cos, sin) are cached for the frequency they were assembled at.
+  mutable std::unique_ptr<mfem::LinearForm> vf_c, vf_s;
+  mutable double vf_omega = -1.0;
+  mfem::Vector port_center;
   SurfaceModeCoefficient GetModeCoefficient(const LumpedElementData &elem,
                                             double coeff) const;
 
@@ -126,6 +134,12 @@ public:
   std::complex<double> GetPowerLegacy(GridFunction &E, GridFunction &B) const;
   std::complex<double> GetSParameter(GridFunction &E) const;
   std::complex<double> GetVoltage(GridFunction &E) const;
+
+  // Floquet-aware voltage at angular frequency omega (as GetVoltage(E) when there is no
+  // Floquet wave vector or omega <= 0).
+  bool UsesFloquetPhase(double omega) const;
+  mfem::Vector GetFloquetWaveVector(double omega) const;
+  std::complex<double> GetVoltage(GridFunction &E, double omega) const;
 };
 
 //
@@ -179,6 +193,11 @@ public:
   // Compute port voltages, batching disjoint libCEED mode-overlap evaluations when
   // possible while preserving per-port scalar outputs.
   std::map<int, std::complex<double>> GetVoltages(GridFunction &E) const;
+  std::map<int, std::complex<double>> GetVoltages(GridFunction &E, double omega) const;
+
+  // True when a Floquet wave vector is set: lumped-port excitations then carry the Floquet
+  // phase and are assembled at each frequency (AddExcitationBdrCoefficientsFloquet).
+  bool HasFloquetPhase() const;
 
   // Returns array of lumped port attributes.
   mfem::Array<int> GetAttrList() const;
@@ -196,6 +215,12 @@ public:
   // excited port boundaries, -U_inc/(iω) for the real version (versus the full -U_inc for
   // the complex one).
   void AddExcitationBdrCoefficients(int excitation_idx, SumVectorCoefficient &fb);
+
+  // Same incident field times cos / sin of the Floquet phase k(omega).(x - x0): the
+  // frequency domain source is i omega (fbc + i fbs).
+  void AddExcitationBdrCoefficientsFloquet(int excitation_idx, double omega,
+                                           SumVectorCoefficient &fbc,
+                                           SumVectorCoefficient &fbs);
 };
 
 }  // namespace palace

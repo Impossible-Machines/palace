@@ -117,7 +117,7 @@ private:
   void AddImagPeriodicCoefficients(double coeff, MaterialPropertyCoefficient &f);
 
   // Helper functions for excitation vector assembly.
-  bool AddExcitationVector1Internal(int excitation_idx, Vector &RHS);
+  bool AddExcitationVector1Internal(int excitation_idx, Vector &RHS, bool lumped = true);
   bool AddExcitationVector2Internal(int excitation_idx, double omega, ComplexVector &RHS);
 
   // Helper functions to build the preconditioner matrix. The type of a3 selects the
