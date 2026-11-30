@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <fmt/core.h>
+#include <fmt/ranges.h>
 #include <mfem.hpp>
 #include "fem/integrator.hpp"
 #include "models/materialoperator.hpp"
@@ -207,6 +208,8 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
   {
     port_normal = mesh::GetSurfaceNormal(mesh, bdr_marker);
     port_area = mesh::GetSurfaceArea(mesh, bdr_marker);
+    // DIAGNOSTIC (not for release): the normal ComputePolarization uses.
+    Mpi::Print(" DIAG Floquet port_normal = ({:.17e})\n", fmt::join(port_normal, ", "));
   }
 
   // Material properties at the port: find the volume element adjacent to any boundary
@@ -608,6 +611,9 @@ void ComputePolarization(const mfem::Vector &kt, const mfem::Vector &port_normal
       }
     }
     ref(min_idx) = 1.0;
+    // DIAGNOSTIC (not for release): the kt = 0 reference axis chosen.
+    Mpi::Print(" DIAG Floquet kt=0 reference axis = {:d} (0=x, 1=y, 2=z), |n| = ({:.17e})\n",
+               min_idx, fmt::join(abs_n, ", "));
 
     e_te(0) = ref(1) * abs_n(2) - ref(2) * abs_n(1);
     e_te(1) = ref(2) * abs_n(0) - ref(0) * abs_n(2);

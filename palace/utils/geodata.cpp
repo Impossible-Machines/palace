@@ -1339,6 +1339,9 @@ mfem::Vector GetSurfaceNormal(const mfem::ParMesh &mesh, const mfem::Array<int> 
     {
       normal.Neg();
     }
+    // DIAGNOSTIC (not for release): each rank's partial sum, full precision.
+    Mpi::Print(MPI_COMM_SELF, " DIAG GetSurfaceNormal rank {:d} partial = ({:.17e})\n",
+               Mpi::Rank(comm), fmt::join(normal, ", "));
     Mpi::GlobalSum(dim, normal.HostReadWrite(), comm);
   }
   else
